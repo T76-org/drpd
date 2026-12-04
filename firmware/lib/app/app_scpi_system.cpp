@@ -129,7 +129,7 @@ bool App::_persistBMCDecoderConfig(const BMCDecoderPersistentConfig &decoderConf
     persistentConfig.update([&decoderConfig](PersistentConfigDataCurrent &data) {
         data.bmcDecoder = decoderConfig;
     });
-    if (!persistentConfig.save()) {
+    if (!_saveOrDeferPersistentConfig()) {
         persistentConfig.update([&previous](PersistentConfigDataCurrent &data) {
             data = previous;
         });

@@ -65,16 +65,30 @@ const PersistentConfigDataCurrent &PersistentConfig::current() const {
 }
 
 bool PersistentConfig::save() {
-    PersistentConfigHeader header{
+    // Serialize the whole save. More than one task may save (SCPI handlers and
+    // the app loop's deferred save), and the staging buffer is shared.
+    mutex_enter_blocking(&_flashWriteMutex);
+
+    // Snapshot the payload once and compute the CRC from that snapshot, so the
+    // header always matches the payload even if _current changes meanwhile.
+    uint8_t *const payload = _flashSectorBuffer.data() + sizeof(PersistentConfigHeader);
+    std::fill(_flashSectorBuffer.begin(), _flashSectorBuffer.end(), 0xFF);
+    std::memcpy(payload, &_current, sizeof(_current));
+
+    const PersistentConfigHeader header{
         .magic = Magic,
         .schemaVersion = CurrentSchemaVersion,
         .payloadSize = static_cast<uint32_t>(sizeof(_current)),
-        .payloadCrc32 = _crc32(reinterpret_cast<const uint8_t *>(&_current), sizeof(_current)),
+        .payloadCrc32 = _crc32(payload, sizeof(_current)),
         .reserved = 0,
     };
+    std::memcpy(_flashSectorBuffer.data(), &header, sizeof(header));
 
-    const bool wrote = _writeImage(header, reinterpret_cast<const uint8_t *>(&_current), sizeof(_current));
-    _valid = wrote;
+    // _writeStagedImage() maintains _valid; a write refused by the guard keeps
+    // the previous (still intact) flash image valid.
+    const bool wrote = _writeStagedImage();
+
+    mutex_exit(&_flashWriteMutex);
     return wrote;
 }
 
@@ -90,6 +104,14 @@ bool PersistentConfig::isFactoryDefault() const {
 
 bool PersistentConfig::isValid() const {
     return _valid;
+}
+
+void PersistentConfig::writeGuard(std::function<bool()> guard) {
+    _writeGuard = std::move(guard);
+}
+
+std::function<bool()> PersistentConfig::writeGuard() const {
+    return _writeGuard;
 }
 
 void PersistentConfig::serviceCore1FlashWriteHandshake() {
@@ -410,8 +432,15 @@ void PersistentConfig::_serviceCore1FlashWriteHandshakeRam(PersistentConfig *con
     restore_interrupts(interruptState);
 }
 
-void PersistentConfig::_performFlashWriteRam(PersistentConfig *config) {
+bool PersistentConfig::_performFlashWriteRam(PersistentConfig *config) {
     const uint32_t interruptState = save_and_disable_interrupts();
+
+    // Last check with interrupts off: nothing can switch VBUS on between this
+    // test and the end of the erase/program sequence.
+    if (config->_writeGuard && !config->_writeGuard()) {
+        restore_interrupts(interruptState);
+        return false;
+    }
 
     flash_range_erase(FlashOffset, FlashSize);
 
@@ -424,37 +453,27 @@ void PersistentConfig::_performFlashWriteRam(PersistentConfig *config) {
     }
 
     restore_interrupts(interruptState);
+    return true;
 }
 
-bool PersistentConfig::_writeImage(const PersistentConfigHeader &header, const uint8_t *payload, size_t payloadSize) {
-    if (payloadSize != sizeof(PersistentConfigDataCurrent)) {
-        return false;
-    }
-
+bool PersistentConfig::_writeStagedImage() {
     const auto *mappedBytes = reinterpret_cast<const uint8_t *>(XIP_BASE + FlashOffset);
-    if (std::memcmp(mappedBytes, &header, sizeof(header)) == 0 &&
-        std::memcmp(mappedBytes + sizeof(header), payload, payloadSize) == 0) {
+    if (std::memcmp(mappedBytes, _flashSectorBuffer.data(), FlashImageSize) == 0) {
         _valid = true;
         return true;
     }
 
-    std::fill(_flashSectorBuffer.begin(), _flashSectorBuffer.end(), 0xFF);
-
-    std::memcpy(_flashSectorBuffer.data(), &header, sizeof(header));
-    std::memcpy(_flashSectorBuffer.data() + sizeof(header), payload, payloadSize);
-
-    mutex_enter_blocking(&_flashWriteMutex);
-
     bool wrote = false;
+    bool refused = false;
     _requestCore1FlashWritePark();
     if (_waitForCore1ToPark()) {
-        _performFlashWriteRam(this);
-        wrote = true;
+        wrote = _performFlashWriteRam(this);
+        refused = !wrote;
     }
     _releaseCore1FlashWritePark();
 
-    mutex_exit(&_flashWriteMutex);
-
-    _valid = wrote;
+    if (!refused) {
+        _valid = wrote;
+    }
     return wrote;
 }

@@ -480,6 +480,8 @@ namespace T76::DRPD {
 
         std::atomic<uint32_t> _deviceStatusRegister{0};
         std::atomic<bool> _interruptPending{false};
+        /// A config save was deferred because VBUS was on; retried by the app loop.
+        std::atomic<bool> _persistentConfigSavePending{false};
         std::atomic<bool> _captureEnabled{false};  ///< Host-visible message capture gate; does not control Sink policy decode.
         CommandOwner _commandOwner{CommandOwner::None}; ///< Current owner of the shared SCPI interpreter.
         CommandTransport _activeCommandTransport{CommandTransport::USBTMC}; ///< Transport used for the active request/response flow.
@@ -585,6 +587,26 @@ namespace T76::DRPD {
          * @return true when persistence succeeded and runtime state was updated.
          */
         bool _persistBMCDecoderConfig(const BMCDecoderPersistentConfig &config);
+
+        /**
+         * @brief Write the in-RAM config to flash now, or defer it while VBUS is on.
+         *
+         * A flash erase blocks all interrupts for tens of milliseconds, which
+         * would suspend the VBUS OVP/OCP watchdog. While either VBUS switch is
+         * on, the save is therefore deferred and retried from the app loop
+         * once VBUS is off. The in-RAM settings are effective immediately.
+         *
+         * @return true if the config was written (or already up to date) or
+         * the save was deferred; false if a flash write failed.
+         */
+        bool _saveOrDeferPersistentConfig();
+
+        /**
+         * @brief Retry a deferred config save once VBUS is switched off.
+         *
+         * Called from the app loop on core 0.
+         */
+        void _serviceDeferredPersistentConfigSave();
 
     }; // class App
 

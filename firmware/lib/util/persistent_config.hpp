@@ -78,6 +78,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <type_traits>
 #include <utility>
 #include <variant>
@@ -417,6 +418,28 @@ namespace T76::DRPD {
          */
         void serviceCore1FlashWriteHandshake();
 
+        /**
+         * @brief Set the guard that must allow every flash erase/program.
+         *
+         * The guard is evaluated on core 0 after core 1 is parked and
+         * interrupts are disabled, immediately before the sector erase. While
+         * the erase runs, no interrupt (including the VBUS OVP/OCP watchdog)
+         * is serviced, so the app uses this guard to refuse writes while VBUS
+         * is switched on. A refused write leaves flash and the validity flag
+         * untouched and makes save() return false.
+         *
+         * @param guard Callable returning true when a flash write is allowed.
+         * Pass an empty function to allow all writes.
+         */
+        void writeGuard(std::function<bool()> guard);
+
+        /**
+         * @brief Return the guard set with writeGuard().
+         *
+         * @return std::function<bool()> The current write guard (may be empty).
+         */
+        std::function<bool()> writeGuard() const;
+
     private:
         /** @brief Outcomes that distinguish absent data from failed migration. */
         enum class LoadResult {
@@ -435,6 +458,7 @@ namespace T76::DRPD {
         mutex_t _flashWriteMutex{};               ///< Serializes flash-write attempts on core 0.
         volatile bool _flashWriteRequested = false;   ///< Core 0 request flag asking core 1 to park in RAM.
         volatile bool _core1FlashWriteParked = false; ///< Core 1 acknowledgement that it is parked for a flash write.
+        std::function<bool()> _writeGuard;        ///< Optional guard; must allow each flash write.
 
         /**
          * @brief Construct the singleton and initialize synchronization state.
@@ -500,12 +524,17 @@ namespace T76::DRPD {
         uint32_t _crc32(const uint8_t *data, size_t size) const;
 
         /**
-         * @brief Serialize and write the current image to flash if it changed.
+         * @brief Write the image staged in _flashSectorBuffer if flash differs.
          *
-         * This method performs the cross-core park handshake before running the
+         * The caller must hold _flashWriteMutex and must have staged header and
+         * payload in _flashSectorBuffer (rest filled with 0xFF). This method
+         * performs the cross-core park handshake before running the
          * erase/program sequence from RAM.
+         *
+         * @return true if flash already matched or was written, false if the
+         * write failed or was refused by the write guard.
          */
-        bool _writeImage(const PersistentConfigHeader &header, const uint8_t *payload, size_t payloadSize);
+        bool _writeStagedImage();
 
         /**
          * @brief Wait for core 1 to acknowledge that it is parked in RAM.
@@ -532,8 +561,14 @@ namespace T76::DRPD {
 
         /**
          * @brief RAM-resident flash erase/program routine for core 0.
+         *
+         * Evaluates the write guard with interrupts disabled before erasing.
+         *
+         * @param config Store whose staging buffer is written.
+         * @return true if the sector was erased and programmed, false if the
+         * write guard refused the write.
          */
-        static void __no_inline_not_in_flash_func(_performFlashWriteRam)(PersistentConfig *config);
+        static bool __no_inline_not_in_flash_func(_performFlashWriteRam)(PersistentConfig *config);
     };
 
 } // namespace T76::DRPD

@@ -347,6 +347,7 @@ void App::_loop() {
         _analogMonitor.readVBusValues();
         _vbusManager.processPendingNotifications();
         _processSinkErrorEvents();
+        _serviceDeferredPersistentConfigSave();
 
         if (_interruptPending.exchange(false, std::memory_order_acq_rel)) {
             if (!_sendTransportNotification()) {
@@ -387,6 +388,8 @@ void App::_initCore0() {
     _ccBusController.sinkInfoChanged(std::bind(&App::_sinkInfoChangedCallback, this, std::placeholders::_1));
     _ccBusController.sinkErrorOccurred(std::bind(&App::_sinkErrorCallback, this, std::placeholders::_1));
     _vbusManager.managerChangedCallback(std::bind(&App::_vbusManagerChangedCallback, this));
+    // Never erase flash (interrupts off, OVP/OCP watchdog suspended) while VBUS is on.
+    PersistentConfig::instance().writeGuard([this]() { return !_vbusManager.outputsActive(); });
     _triggerController.statusChangedCallback(std::bind(&App::_triggerStatusChangedCallback, this, std::placeholders::_1));
     _triggerController.triggerFiredCallback(std::bind(&App::_triggerFiredCallback, this, std::placeholders::_1));
     if (_statusLedSupported) {
@@ -748,7 +751,36 @@ void App::_savePersistentConfig() {
         data.ccBus = _ccBusController.exportPersistentConfig();
         data.bmcDecoder = _bmcDecoder.exportPersistentConfig();
     });
-    (void)config.save();
+    (void)_saveOrDeferPersistentConfig();
+}
+
+bool App::_saveOrDeferPersistentConfig() {
+    if (_vbusManager.outputsActive()) {
+        _persistentConfigSavePending.store(true, std::memory_order_release);
+        return true;
+    }
+
+    if (PersistentConfig::instance().save()) {
+        return true;
+    }
+
+    // The write guard refuses the write if VBUS came on in the meantime.
+    if (_vbusManager.outputsActive()) {
+        _persistentConfigSavePending.store(true, std::memory_order_release);
+        return true;
+    }
+
+    return false;
+}
+
+void App::_serviceDeferredPersistentConfigSave() {
+    if (!_persistentConfigSavePending.load(std::memory_order_acquire) ||
+        _vbusManager.outputsActive()) {
+        return;
+    }
+
+    _persistentConfigSavePending.store(false, std::memory_order_release);
+    (void)_saveOrDeferPersistentConfig();
 }
 
 } // namespace T76::DRPD
