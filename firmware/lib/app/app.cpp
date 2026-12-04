@@ -345,6 +345,7 @@ void App::_init() {
 void App::_loop() {
     while (true) {
         _analogMonitor.readVBusValues();
+        _vbusManager.processPendingNotifications();
         _processSinkErrorEvents();
 
         if (_interruptPending.exchange(false, std::memory_order_acq_rel)) {

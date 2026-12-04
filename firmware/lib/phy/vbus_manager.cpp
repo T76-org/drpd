@@ -42,6 +42,18 @@ void VBusManager::makeSafe() {
     gpio_put(PHY_VBUS_MANAGER_VBUS_EN_USDS_PIN, false);
 }
 
+bool VBusManager::outputsActive() const {
+    return gpio_get_out_level(PHY_VBUS_MANAGER_VBUS_EN_PIN) ||
+           gpio_get_out_level(PHY_VBUS_MANAGER_VBUS_EN_USDS_PIN);
+}
+
+void VBusManager::processPendingNotifications() {
+    if (_notificationPending.exchange(false, std::memory_order_acq_rel) &&
+        _managerChangedCallback) {
+        _managerChangedCallback();
+    }
+}
+
 bool VBusManager::enabled() {
     return gpio_get(PHY_VBUS_MANAGER_VBUS_EN_PIN);
 }
@@ -51,8 +63,13 @@ void VBusManager::enabled(bool value) {
 }
 
 void VBusManager::enabled(bool mainEnabled, bool usdsEnabled) {
+    // Check the fault latch and drive the pins atomically with respect to the
+    // watchdog IRQ and the other core, so a fault cannot be overridden.
+    const uint32_t lockState = spin_lock_blocking(_lock);
+
     if (_fault && (mainEnabled || usdsEnabled)) {
         // Refuse to enable if in fault state
+        spin_unlock(_lock, lockState);
         return;
     }
 
@@ -65,9 +82,9 @@ void VBusManager::enabled(bool mainEnabled, bool usdsEnabled) {
     gpio_put(PHY_VBUS_MANAGER_VBUS_EN_PIN, mainEnabled);
     gpio_put(PHY_VBUS_MANAGER_VBUS_EN_USDS_PIN, usdsEnabled);
 
-    if (_managerChangedCallback) {
-        _managerChangedCallback();
-    }
+    spin_unlock(_lock, lockState);
+
+    _notificationPending.store(true, std::memory_order_release);
 }
 
 VBusState VBusManager::state() {
@@ -109,11 +126,15 @@ uint64_t VBusManager::lastOcpEventTimestampUs() const {
  * is then re-applied through enabled().
  */
 void VBusManager::reset() {
+    const uint32_t lockState = spin_lock_blocking(_lock);
     _fault = false;
     _lastOvpEventTimestampUs = 0;
     _lastOcpEventTimestampUs = 0;
+    const bool mainEnabled = _enabled;
+    const bool usdsEnabled = _usdsEnabled;
+    spin_unlock(_lock, lockState);
 
-    enabled(_enabled, _usdsEnabled); // Re-apply the enabled state (will trigger notification)
+    enabled(mainEnabled, usdsEnabled); // Re-apply the enabled state (will trigger notification)
 }
 
 float VBusManager::ovpThreshold() const {
@@ -122,9 +143,7 @@ float VBusManager::ovpThreshold() const {
 
 void VBusManager::ovpThreshold(float threshold) {
     _ovpThreshold = threshold;
-    if (_managerChangedCallback) {
-        _managerChangedCallback();
-    }
+    _notificationPending.store(true, std::memory_order_release);
 }
 
 float VBusManager::ocpThreshold() const {
@@ -133,9 +152,7 @@ float VBusManager::ocpThreshold() const {
 
 void VBusManager::ocpThreshold(float threshold) {
     _ocpThreshold = threshold;
-    if (_managerChangedCallback) {
-        _managerChangedCallback();
-    }
+    _notificationPending.store(true, std::memory_order_release);
 }
 
 void VBusManager::managerChangedCallback(std::function<void()> callback) {
@@ -158,30 +175,41 @@ bool VBusManager::_timerCallback(repeating_timer_t *rt) {
     // Get the VBusManager instance from the timer's user_data
     VBusManager* manager = static_cast<VBusManager*>(rt->user_data);
 
-    if (manager->_fault) {
-        // Do not monitor if in fault state
-        return true;
-    }
-
     // Read the current VBUS voltage and current
 
-    float voltage = manager->_analogMonitor.vBusVoltage();
-    float current = manager->_analogMonitor.vBusCurrent();
+    const float voltage = manager->_analogMonitor.vBusVoltage();
+    const float current = manager->_analogMonitor.vBusCurrent();
 
-    // Check for overvoltage and overcurrent conditions
+    // Check for overvoltage and overcurrent conditions. This runs in interrupt
+    // context: only switch the pins off and latch the fault here. Callbacks
+    // (heap, FreeRTOS mutexes) are deferred to processPendingNotifications().
 
-    if (manager->_enabled) {
+    bool tripped = false;
+    const uint32_t lockState = spin_lock_blocking(manager->_lock);
+
+    // Monitor whenever either switch path is requested on, not just the main one.
+    if (!manager->_fault && (manager->_enabled || manager->_usdsEnabled)) {
         if (voltage > manager->_ovpThreshold) {
             manager->_lastOvpEventTimestampUs = time_us_64();
             manager->_state = VBusState::OverVoltage;
-            manager->_fault = true;
-            manager->enabled(false, false); // Disable VBUS on fault (will trigger notification)
+            tripped = true;
         } else if (std::abs(current) > manager->_ocpThreshold) {
             manager->_lastOcpEventTimestampUs = time_us_64();
             manager->_state = VBusState::OverCurrent;
-            manager->_fault = true;
-            manager->enabled(false, false); // Disable VBUS on fault (will trigger notification)
+            tripped = true;
         }
+
+        if (tripped) {
+            manager->_fault = true;
+            gpio_put(PHY_VBUS_MANAGER_VBUS_EN_PIN, false);
+            gpio_put(PHY_VBUS_MANAGER_VBUS_EN_USDS_PIN, false);
+        }
+    }
+
+    spin_unlock(manager->_lock, lockState);
+
+    if (tripped) {
+        manager->_notificationPending.store(true, std::memory_order_release);
     }
 
     // Return true to continue the timer

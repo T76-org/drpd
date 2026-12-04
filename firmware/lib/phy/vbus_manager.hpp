@@ -16,14 +16,26 @@
  * VBUS pass-through line is allowed to be active, while the
  * actual state of the VBUS line is represented by the VBusState
  * enumeration.
+ *
+ * Concurrency: the OVP/OCP watchdog runs in a timer interrupt (default
+ * alarm pool, core 0), while enabled() may be called from FreeRTOS tasks on
+ * core 0 or from core 1. The fault check and the VBUS_EN pin writes are
+ * therefore done under one spin lock, so a fault can never be overridden by
+ * a concurrent enable. The watchdog only switches the pins off and latches
+ * the fault; it never calls the change callback. Change notifications are
+ * collected in an atomic flag and delivered by processPendingNotifications(),
+ * which the app calls from a core-0 task, so callbacks may use the heap and
+ * FreeRTOS APIs.
  */
 
 #pragma once
 
+#include <atomic>
 #include <functional>
 #include <utility>
 #include <vector>
 
+#include <hardware/sync.h>
 #include <pico/time.h>
 
 #include <t76/safety.hpp>
@@ -148,6 +160,26 @@ namespace T76::DRPD::PHY {
         void managerChangedCallback(std::function<void()> callback);
 
         /**
+         * @brief Deliver a pending change notification to the callback.
+         *
+         * State and settings changes only set a flag; this method calls the
+         * change callback once if the flag is set. It must be called
+         * regularly from a FreeRTOS task on core 0 (the app loop), never from
+         * an interrupt or from core 1.
+         */
+        void processPendingNotifications();
+
+        /**
+         * @brief Return whether either VBUS switch output is currently driven on.
+         *
+         * Reads the output latches of VBUS_EN and VBUS_EN_USDS. Safe to call
+         * from any context, including with interrupts disabled.
+         *
+         * @return true if VBUS_EN or VBUS_EN_USDS is high.
+         */
+        bool outputsActive() const;
+
+        /**
          * @brief Apply the persisted VBUS protection settings owned by this manager.
          *
          * @param config Persisted VBUS settings to apply.
@@ -175,6 +207,11 @@ namespace T76::DRPD::PHY {
         uint64_t _lastOcpEventTimestampUs = 0; ///< Latched timestamp of the most recent OCP event.
 
         std::function<void()> _managerChangedCallback; ///< Callback for state or settings changes
+        /// Set on any change; cleared by processPendingNotifications().
+        std::atomic<bool> _notificationPending{false};
+        /// Guards the fault latch and the VBUS_EN pin writes across both cores and the
+        /// watchdog IRQ.
+        spin_lock_t *_lock = spin_lock_instance(next_striped_spin_lock_num());
 
         repeating_timer_t _timer; ///< Repeating timer for monitoring VBUS status
 
