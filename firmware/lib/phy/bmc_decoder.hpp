@@ -77,6 +77,8 @@ namespace T76::DRPD::PHY {
             uint32_t rxFrameStartEvents = 0;
             uint32_t rxTimestampFifoOverflow = 0;
             uint32_t rxTimestampMissing = 0;
+            /// Completed messages dropped because the core-0 queue was full.
+            uint32_t rxMessageQueueOverflow = 0;
         };
 
         typedef std::function<void(const BMCDecodedMessage &)> MessageReceivedCallback;

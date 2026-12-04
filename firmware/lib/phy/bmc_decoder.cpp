@@ -24,6 +24,13 @@
 
 using namespace T76::DRPD::PHY;
 
+// Message buffers are handed to core 0 by pointer. Besides the queued ones,
+// one buffer is being read by core 0 and one is being filled by core 1, so the
+// ring must be at least two entries larger than the queue. Otherwise core 1
+// can reuse a buffer that core 0 is still copying.
+static_assert(PHY_BMC_DECODER_MESSAGE_BUFFER_SIZE >= PHY_BMC_DECODER_QUEUE_LENGTH + 2,
+              "BMC decoder message buffer ring must exceed the queue length by at least 2");
+
 namespace {
     BMCDecoder *g_bmcDecoderIRQOwner = nullptr;
 }
@@ -291,6 +298,7 @@ BMCDecoder::IngressTimestampDiagnostics BMCDecoder::ingressTimestampDiagnostics(
     diagnostics.rxFrameStartEvents = _ingressTimestampDiagnostics.rxFrameStartEvents;
     diagnostics.rxTimestampFifoOverflow = _ingressTimestampDiagnostics.rxTimestampFifoOverflow;
     diagnostics.rxTimestampMissing = _ingressTimestampDiagnostics.rxTimestampMissing;
+    diagnostics.rxMessageQueueOverflow = _ingressTimestampDiagnostics.rxMessageQueueOverflow;
     return diagnostics;
 }
 
@@ -330,14 +338,17 @@ void BMCDecoder::loopCore1() {
                     }
                 }
     
-                // Enqueue the completed message for processing
-                if (!queue_try_add(&_messageQueue, &_currentMessage)) {
-                    //TODO: Handle queue full (e.g. drop message, signal error, etc.)
+                // Enqueue the completed message for processing. If the queue is
+                // full, drop the message and keep using the same buffer: moving
+                // on would hand core 1 a buffer that core 0 may still be reading.
+                if (queue_try_add(&_messageQueue, &_currentMessage)) {
+                    _currentMessageIndex =
+                        (_currentMessageIndex + 1) % PHY_BMC_DECODER_MESSAGE_BUFFER_SIZE;
+                    _currentMessage = &_messageBuffer[_currentMessageIndex];
+                } else {
+                    _ingressTimestampDiagnostics.rxMessageQueueOverflow =
+                        _ingressTimestampDiagnostics.rxMessageQueueOverflow + 1;
                 }
-
-                // Move to the next message buffer
-                _currentMessageIndex = (_currentMessageIndex + 1) % PHY_BMC_DECODER_MESSAGE_BUFFER_SIZE;
-                _currentMessage = &_messageBuffer[_currentMessageIndex];
             }
 
             // Reset the current message. For timeouts, we reuse the same message.
@@ -354,8 +365,10 @@ void BMCDecoder::_processingTask() {
 
     while (true) {
         // Wait for a message to be available in the queue
+        // Core 1 cannot notify a FreeRTOS task directly, so poll. One tick
+        // (1 ms) keeps latency low; the task only runs when it has work.
         if (queue_is_empty(&_messageQueue)) {
-            vTaskDelay(pdMS_TO_TICKS(10));
+            vTaskDelay(1);
             continue;
         }
 
