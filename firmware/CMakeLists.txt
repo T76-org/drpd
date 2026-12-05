@@ -243,7 +243,12 @@ target_include_directories(drpd-firmware PRIVATE
         ${CMAKE_CURRENT_BINARY_DIR}/generated
 )
 
-set(DRPD_PICOTOOL "${USERHOME}/.pico-sdk/picotool/${picotoolVersion}/picotool/picotool")
+# picotool found by the Pico SDK (picotool_DIR, PICOTOOL_FETCH_FROM_GIT_PATH or ~/.pico-sdk)
+if(TARGET picotool)
+    set(DRPD_PICOTOOL $<TARGET_FILE:picotool>)
+else()
+    set(DRPD_PICOTOOL "${USERHOME}/.pico-sdk/picotool/${picotoolVersion}/picotool/picotool")
+endif()
 
 add_custom_command(
     OUTPUT
