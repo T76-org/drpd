@@ -65,6 +65,10 @@ const PersistentConfigDataCurrent &PersistentConfig::current() const {
 }
 
 bool PersistentConfig::save() {
+    return saveWithResult() == SaveResult::Saved;
+}
+
+PersistentConfig::SaveResult PersistentConfig::saveWithResult() {
     // Serialize the whole save. More than one task may save (SCPI handlers and
     // the app loop's deferred save), and the staging buffer is shared.
     mutex_enter_blocking(&_flashWriteMutex);
@@ -86,10 +90,10 @@ bool PersistentConfig::save() {
 
     // _writeStagedImage() maintains _valid; a write refused by the guard keeps
     // the previous (still intact) flash image valid.
-    const bool wrote = _writeStagedImage();
+    const SaveResult result = _writeStagedImage();
 
     mutex_exit(&_flashWriteMutex);
-    return wrote;
+    return result;
 }
 
 bool PersistentConfig::resetToDefaults() {
@@ -456,24 +460,22 @@ bool PersistentConfig::_performFlashWriteRam(PersistentConfig *config) {
     return true;
 }
 
-bool PersistentConfig::_writeStagedImage() {
+PersistentConfig::SaveResult PersistentConfig::_writeStagedImage() {
     const auto *mappedBytes = reinterpret_cast<const uint8_t *>(XIP_BASE + FlashOffset);
     if (std::memcmp(mappedBytes, _flashSectorBuffer.data(), FlashImageSize) == 0) {
         _valid = true;
-        return true;
+        return SaveResult::Saved;
     }
 
-    bool wrote = false;
-    bool refused = false;
+    SaveResult result = SaveResult::Failed;
     _requestCore1FlashWritePark();
     if (_waitForCore1ToPark()) {
-        wrote = _performFlashWriteRam(this);
-        refused = !wrote;
+        result = _performFlashWriteRam(this) ? SaveResult::Saved : SaveResult::Deferred;
     }
     _releaseCore1FlashWritePark();
 
-    if (!refused) {
-        _valid = wrote;
+    if (result != SaveResult::Deferred) {
+        _valid = result == SaveResult::Saved;
     }
-    return wrote;
+    return result;
 }

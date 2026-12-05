@@ -394,6 +394,20 @@ namespace T76::DRPD {
          */
         bool save();
 
+        /** @brief Outcome of an attempt to persist the current configuration. */
+        enum class SaveResult {
+            Saved,    ///< Flash already matched or was updated.
+            Deferred, ///< The write guard refused the attempt. Flash is intact.
+            Failed,   ///< The flash write could not proceed.
+        };
+
+        /**
+         * @brief Save the current configuration and distinguish a guard refusal from failure.
+         *
+         * @return Result of the flash write attempt.
+         */
+        SaveResult saveWithResult();
+
         /**
          * @brief Restore library defaults and persist them to flash.
          */
@@ -531,10 +545,9 @@ namespace T76::DRPD {
          * performs the cross-core park handshake before running the
          * erase/program sequence from RAM.
          *
-         * @return true if flash already matched or was written, false if the
-         * write failed or was refused by the write guard.
+         * @return Result of the flash write attempt.
          */
-        bool _writeStagedImage();
+        SaveResult _writeStagedImage();
 
         /**
          * @brief Wait for core 1 to acknowledge that it is parked in RAM.

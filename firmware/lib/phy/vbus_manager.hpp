@@ -32,6 +32,7 @@
 
 #include <atomic>
 #include <functional>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -55,6 +56,12 @@ namespace T76::DRPD::PHY {
         Enabled,
         OverCurrent,
         OverVoltage,
+    };
+
+    /** @brief A captured protection trip that still needs to be published. */
+    struct VBusProtectionTrip {
+        VBusState state;       ///< The protection condition that switched VBUS off.
+        uint64_t timestampUs; ///< Device monotonic timestamp at the trip.
     };
 
     /**
@@ -119,8 +126,9 @@ namespace T76::DRPD::PHY {
         /**
          * @brief Reset the VBusManager from a fault state
          * 
-         * Clears any fault conditions and allows the VBUS
-         * pass-through to be enabled again.
+         * Atomically clears the fault and reapplies the requested output state.
+         * Publishes any pending trip after releasing the lock. Call from a
+         * core-0 task.
          */
         void reset();
 
@@ -155,9 +163,9 @@ namespace T76::DRPD::PHY {
         /**
          * @brief Set the callback function to be called when state or settings change
          * 
-         * @param callback The callback function to be called when state or settings change.
+         * @param callback Core-0 task callback receiving an unpublished trip, if any.
          */
-        void managerChangedCallback(std::function<void()> callback);
+        void managerChangedCallback(std::function<void(std::optional<VBusProtectionTrip>)> callback);
 
         /**
          * @brief Deliver a pending change notification to the callback.
@@ -206,7 +214,8 @@ namespace T76::DRPD::PHY {
         uint64_t _lastOvpEventTimestampUs = 0; ///< Latched timestamp of the most recent OVP event.
         uint64_t _lastOcpEventTimestampUs = 0; ///< Latched timestamp of the most recent OCP event.
 
-        std::function<void()> _managerChangedCallback; ///< Callback for state or settings changes
+        std::function<void(std::optional<VBusProtectionTrip>)> _managerChangedCallback;
+        std::optional<VBusProtectionTrip> _pendingTrip; ///< Trip awaiting publication, guarded by _lock.
         /// Set on any change; cleared by processPendingNotifications().
         std::atomic<bool> _notificationPending{false};
         /// Guards the fault latch and the VBUS_EN pin writes across both cores and the
@@ -225,6 +234,14 @@ namespace T76::DRPD::PHY {
          * @return true to continue the timer, false to stop it
          */
         static bool _timerCallback(repeating_timer_t *rt);
+
+        /**
+         * @brief Apply the requested output state while holding _lock.
+         *
+         * @param mainEnabled Requested main output level.
+         * @param usdsEnabled Requested USDS output level.
+         */
+        void _applyEnabledLocked(bool mainEnabled, bool usdsEnabled);
 
         // Safety component interface implementations
 

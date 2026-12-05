@@ -498,8 +498,6 @@ namespace T76::DRPD {
         queue_t _sinkErrorEventQueue; ///< Core-1 to core-0 queue for Sink error events.
         queue_t _syncTriggerEventQueue; ///< Core-1 to core-0 queue for sync trigger events.
         std::optional<PendingSyncTriggerEvent> _deferredSyncTriggerEvent; ///< Lookahead event for ordered capture merge.
-        uint64_t _lastPublishedOvpEventTimestampUs{0}; ///< Last OVP latch timestamp published as a capture event.
-        uint64_t _lastPublishedOcpEventTimestampUs{0}; ///< Last OCP latch timestamp published as a capture event.
 
         StatusLed _statusLed;
         bool _statusLedSupported{false}; ///< True on R2605-A and later boards with GPIO29 LED hardware.
@@ -569,7 +567,12 @@ namespace T76::DRPD {
         void _triggerFiredCallback(Logic::TriggerControllerMode mode);
         void _ccBusStateChangedCallback(Logic::CCBusState state);
         void _ccBusRoleChangedCallback(Logic::CCBusRole role);
-        void _vbusManagerChangedCallback();
+        /**
+         * @brief Notify the host of a VBUS change and publish any protection trip.
+         *
+         * @param trip Protection event to publish, if one was pending.
+         */
+        void _vbusManagerChangedCallback(std::optional<PHY::VBusProtectionTrip> trip);
         void _sinkInfoChangedCallback(Logic::SinkInfoChange change);
         void _sinkErrorCallback(const Logic::SinkErrorEvent& event);
 

@@ -387,7 +387,9 @@ void App::_initCore0() {
     _ccBusController.addRoleChangedCallback(std::bind(&App::_ccBusRoleChangedCallback, this, std::placeholders::_1));
     _ccBusController.sinkInfoChanged(std::bind(&App::_sinkInfoChangedCallback, this, std::placeholders::_1));
     _ccBusController.sinkErrorOccurred(std::bind(&App::_sinkErrorCallback, this, std::placeholders::_1));
-    _vbusManager.managerChangedCallback(std::bind(&App::_vbusManagerChangedCallback, this));
+    _vbusManager.managerChangedCallback([this](std::optional<PHY::VBusProtectionTrip> trip) {
+        _vbusManagerChangedCallback(trip);
+    });
     // Never erase flash (interrupts off, OVP/OCP watchdog suspended) while VBUS is on.
     PersistentConfig::instance().writeGuard([this]() { return !_vbusManager.outputsActive(); });
     _triggerController.statusChangedCallback(std::bind(&App::_triggerStatusChangedCallback, this, std::placeholders::_1));
@@ -694,27 +696,16 @@ void App::_ccBusRoleChangedCallback(Logic::CCBusRole role) {
     _publishCaptureEvent(_ccBusRoleCaptureEventType(role), _ccBusRoleCaptureEventText(role));
 }
 
-void App::_vbusManagerChangedCallback() {
-    // Signal that the VBUS manager state or settings have changed
+void App::_vbusManagerChangedCallback(std::optional<PHY::VBusProtectionTrip> trip) {
     deviceStatus(DeviceStatusFlag::VBusStatusChanged);
-
-    const PHY::VBusState state = _vbusManager.state();
-
-    if (state == PHY::VBusState::OverVoltage) {
-        const uint64_t timestampUs = _vbusManager.lastOvpEventTimestampUs();
-        if (timestampUs != 0 && timestampUs != _lastPublishedOvpEventTimestampUs) {
-            _lastPublishedOvpEventTimestampUs = timestampUs;
-            _publishCaptureEvent(_captureEventVBusOvp, "VBUS OVP event", timestampUs);
-        }
+    if (!trip) {
         return;
     }
 
-    if (state == PHY::VBusState::OverCurrent) {
-        const uint64_t timestampUs = _vbusManager.lastOcpEventTimestampUs();
-        if (timestampUs != 0 && timestampUs != _lastPublishedOcpEventTimestampUs) {
-            _lastPublishedOcpEventTimestampUs = timestampUs;
-            _publishCaptureEvent(_captureEventVBusOcp, "VBUS OCP event", timestampUs);
-        }
+    if (trip->state == PHY::VBusState::OverVoltage) {
+        _publishCaptureEvent(_captureEventVBusOvp, "VBUS OVP event", trip->timestampUs);
+    } else {
+        _publishCaptureEvent(_captureEventVBusOcp, "VBUS OCP event", trip->timestampUs);
     }
 }
 
@@ -760,27 +751,19 @@ bool App::_saveOrDeferPersistentConfig() {
         return true;
     }
 
-    if (PersistentConfig::instance().save()) {
-        return true;
-    }
-
-    // The write guard refuses the write if VBUS came on in the meantime.
-    if (_vbusManager.outputsActive()) {
+    const auto result = PersistentConfig::instance().saveWithResult();
+    if (result == PersistentConfig::SaveResult::Deferred) {
         _persistentConfigSavePending.store(true, std::memory_order_release);
-        return true;
     }
 
-    return false;
+    return result != PersistentConfig::SaveResult::Failed;
 }
 
 void App::_serviceDeferredPersistentConfigSave() {
-    if (!_persistentConfigSavePending.load(std::memory_order_acquire) ||
-        _vbusManager.outputsActive()) {
-        return;
+    if (!_vbusManager.outputsActive() &&
+        _persistentConfigSavePending.exchange(false, std::memory_order_acq_rel)) {
+        (void)_saveOrDeferPersistentConfig();
     }
-
-    _persistentConfigSavePending.store(false, std::memory_order_release);
-    (void)_saveOrDeferPersistentConfig();
 }
 
 } // namespace T76::DRPD
