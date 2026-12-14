@@ -156,8 +156,9 @@ describe('SourceInquiryDialog', () => {
     fireEvent.change(screen.getByRole('combobox', { name: 'Target' }), {
       target: { value: 'BATTERY' },
     })
+    fireEvent.change(screen.getByRole('combobox', { name: 'Query' }), { target: { value: 'all' } })
     expect(screen.queryByRole('spinbutton')).not.toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Send inquiry' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Discover and query all' }))
 
     await waitFor(() => expect(publishLogEvent).toHaveBeenCalledWith(
       'INQUIRY - Battery manufacturer identity',

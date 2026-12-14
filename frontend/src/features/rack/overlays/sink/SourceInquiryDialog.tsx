@@ -294,6 +294,7 @@ export const SourceInquiryDialog = ({
   definition,
   client,
   onResponse,
+  onDiscover,
   logOnly = false,
   publishLogEvent,
   executeInquiryEvent,
@@ -303,6 +304,7 @@ export const SourceInquiryDialog = ({
   definition: InquiryDefinition | null
   client: SinkInquiryClient | null
   onResponse?: (definition: InquiryDefinition) => void | Promise<void>
+  onDiscover?: (definition: InquiryDefinition) => void
   logOnly?: boolean
   publishLogEvent?: (title: string, summary: string, eventData?: LoggedEventDataSection[]) => Promise<void>
   executeInquiryEvent?: (request: SinkInquiryRequest) => Promise<InquiryEventResult>
@@ -321,8 +323,15 @@ export const SourceInquiryDialog = ({
     ? definition.buildRequest({})
     : submitted && submitted.definitionId === definition?.id ? submitted.request : null,
   [definition, submitted])
-  const manufacturerParameterForm = definition?.type === SinkInquiryType.GET_MANUFACTURER_INFO &&
-    definition.workflow !== 'immediate' && !request
+  const parameterForm = definition && !request && (definition.workflow === 'parameterized' ||
+    (logOnly && definition.type === SinkInquiryType.GET_COUNTRY_INFO))
+  const manufacturer = definition?.type === SinkInquiryType.GET_MANUFACTURER_INFO
+  const battery = manufacturer ? target === 'BATTERY' :
+    definition?.type === SinkInquiryType.GET_BATTERY_CAP || definition?.type === SinkInquiryType.GET_BATTERY_STATUS
+  const [discover, setDiscover] = useState(false)
+  const canDiscover = logOnly && (manufacturer ? battery : onDiscover && !definition?.id.startsWith('cable-'))
+  const automatic = canDiscover && discover
+  const busy = manufacturerWorkflowRunning || state.phase === 'sending'
 
   const handleOpenChange = (nextOpen: boolean) => {
     if (!nextOpen) {
@@ -367,11 +376,11 @@ export const SourceInquiryDialog = ({
       open={open}
       onOpenChange={handleOpenChange}
       title={definition?.confirmation && !confirmed ? definition.confirmation.title : (definition?.label ?? 'Source inquiry')}
-      description={definition?.type === SinkInquiryType.GET_MANUFACTURER_INFO
+      description={parameterForm
         ? undefined
         : definition?.description}
-      dialogStyle={{ width: definition?.type === SinkInquiryType.GET_MANUFACTURER_INFO
-        ? 'min(320px, calc(100vw - var(--space-32)))'
+      dialogStyle={{ width: parameterForm
+        ? 'min(400px, calc(100vw - var(--space-32)))'
         : 'min(520px, calc(100vw - var(--space-32)))' }}
       footer={definition?.confirmation && !confirmed ? (
         <>
@@ -380,18 +389,18 @@ export const SourceInquiryDialog = ({
             {definition.confirmation.confirmLabel}
           </DialogButton>
         </>
-      ) : manufacturerParameterForm ? (
+      ) : parameterForm ? (
         <>
           <DialogButton
-            disabled={manufacturerWorkflowRunning}
+            disabled={busy}
             onClick={() => handleOpenChange(false)}
           >Cancel</DialogButton>
           <DialogButton
             variant="primary"
             type="submit"
-            form="manufacturer-info-form"
-            disabled={manufacturerWorkflowRunning}
-          >Send inquiry</DialogButton>
+            form="inquiry-parameters"
+            disabled={busy || !client}
+          >{automatic ? 'Discover and query all' : 'Send inquiry'}</DialogButton>
         </>
       ) : <DialogButton onClick={() => handleOpenChange(false)}>Close</DialogButton>}
       >
@@ -402,18 +411,20 @@ export const SourceInquiryDialog = ({
         : null}
       {definition?.id.startsWith('survey-cable-') && client
           ? <PortPartnerSurveyWorkflow client={client} plug={requestCablePlug(definition.buildRequest({}))} />
-        : definition?.type === SinkInquiryType.GET_COUNTRY_INFO && client
+        : definition?.type === SinkInquiryType.GET_COUNTRY_INFO && client && !logOnly
           ? <CountryInformationWorkflow client={client} />
         : <>
       {definition && definition.workflow !== 'immediate' && !request ? (
-        <form className={definition.type === SinkInquiryType.GET_MANUFACTURER_INFO
-          ? styles.manufacturerForm
-          : undefined} id={definition.type === SinkInquiryType.GET_MANUFACTURER_INFO
-          ? 'manufacturer-info-form'
-          : undefined} onSubmit={(event) => {
+        <form className={styles.parameterForm} id="inquiry-parameters" onSubmit={(event) => {
           event.preventDefault()
+          if (busy || !client) return
+          if (automatic && !manufacturer && onDiscover) {
+            handleOpenChange(false)
+            onDiscover(definition)
+            return
+          }
           const values = definition.type === SinkInquiryType.GET_MANUFACTURER_INFO
-            ? { target, batteryReference: Number(batteryReference) }
+            ? { target, batteryReference: automatic || !battery ? 0 : Number(batteryReference) }
             : definition.type === SinkInquiryType.GET_BATTERY_CAP || definition.type === SinkInquiryType.GET_BATTERY_STATUS
               ? { batteryReference: Number(batteryReference) }
             : definition.type === SinkInquiryType.DISCOVER_MODES
@@ -424,7 +435,7 @@ export const SourceInquiryDialog = ({
           const nextRequest = (definition as InquiryDefinition<Record<string, unknown>>)
             .buildRequest(values)
           if (logOnly && client) {
-            if (definition.type === SinkInquiryType.GET_MANUFACTURER_INFO && target === 'BATTERY') {
+            if (manufacturer && automatic) {
               setManufacturerWorkflowRunning(true)
               setManufacturerWorkflowProgress('Discovering available batteries…')
               void surveyBatteryManufacturerIdentity(client, setManufacturerWorkflowProgress)
@@ -455,32 +466,45 @@ export const SourceInquiryDialog = ({
           }
           setSubmitted({ definitionId: definition.id, request: nextRequest })
           }}>
-            {definition.type === SinkInquiryType.GET_MANUFACTURER_INFO ? <>
-              <DialogForm>
-                <DialogFormRow
-                  className={styles.manufacturerTargetRow}
-                  label="Target"
-                  htmlFor="manufacturer-info-target"
-                >
-                  <select
-                    id="manufacturer-info-target"
-                    className={styles.manufacturerTargetSelect}
-                    value={target}
-                    disabled={manufacturerWorkflowRunning}
-                    onChange={(event) => setTarget(event.target.value)}
-                  >
-                    <option>PORT</option>
-                    <option>BATTERY</option>
-                  </select>
-                </DialogFormRow>
-              </DialogForm>
-            </> : definition.type === SinkInquiryType.GET_BATTERY_CAP || definition.type === SinkInquiryType.GET_BATTERY_STATUS
-            ? <label>Battery reference <input aria-label="Battery reference" type="number" min="0" max="7" value={batteryReference} onChange={(event) => setBatteryReference(event.target.value)} /></label>
-            : definition.type === SinkInquiryType.DISCOVER_MODES
-              ? <label>SVID <input aria-label="SVID" type="number" min="1" max="65535" value={svid} onChange={(event) => setSvid(event.target.value)} /></label>
-            : <label>Country code <input aria-label="Country code" maxLength={2} value={countryCode} onChange={(event) => setCountryCode(event.target.value.toUpperCase())} /></label>}
-          {definition.type === SinkInquiryType.GET_MANUFACTURER_INFO ? null :
-            <DialogButton variant="primary" type="submit">{definition.type === SinkInquiryType.GET_COUNTRY_INFO ? 'Send selected country' : 'Send inquiry'}</DialogButton>}
+          <DialogForm>
+            {manufacturer && (
+              <DialogFormRow label="Target" htmlFor="manufacturer-info-target">
+                <select id="manufacturer-info-target" className={styles.parameterControl}
+                  value={target} disabled={busy} onChange={(event) => setTarget(event.target.value)}>
+                  <option>PORT</option>
+                  <option>BATTERY</option>
+                </select>
+              </DialogFormRow>
+            )}
+            {canDiscover && (
+              <DialogFormRow label="Query" htmlFor="inquiry-mode">
+                <select id="inquiry-mode" className={styles.parameterControl} disabled={busy}
+                  value={discover ? 'all' : 'single'} onChange={(event) => setDiscover(event.target.value === 'all')}>
+                  <option value="single">Single inquiry</option>
+                  <option value="all">Autodiscover and query all</option>
+                </select>
+              </DialogFormRow>
+            )}
+            {!automatic && battery && (
+              <DialogFormRow label="Battery reference" htmlFor="battery-reference">
+                <input id="battery-reference" className={styles.parameterControl} required disabled={busy}
+                  type="number" min="0" max="7" value={batteryReference} onChange={(event) => setBatteryReference(event.target.value)} />
+              </DialogFormRow>
+            )}
+            {!automatic && definition.type === SinkInquiryType.DISCOVER_MODES && (
+              <DialogFormRow label="SVID" htmlFor="inquiry-svid">
+                <input id="inquiry-svid" className={styles.parameterControl} required disabled={busy}
+                  type="number" min="1" max="65535" value={svid} onChange={(event) => setSvid(event.target.value)} />
+              </DialogFormRow>
+            )}
+            {!automatic && definition.type === SinkInquiryType.GET_COUNTRY_INFO && (
+              <DialogFormRow label="Country code" htmlFor="inquiry-country">
+                <input id="inquiry-country" className={styles.parameterControl} required disabled={busy}
+                  pattern="[A-Z]{2}" placeholder="US" maxLength={2} value={countryCode}
+                  onChange={(event) => setCountryCode(event.target.value.toUpperCase())} />
+              </DialogFormRow>
+            )}
+          </DialogForm>
           {manufacturerWorkflowProgress ? <p role="status">{manufacturerWorkflowProgress}</p> : null}
           {state.phase === 'transportError' ? <p role="alert">Communication error: {state.message}</p> : null}
         </form>
