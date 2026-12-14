@@ -61,6 +61,9 @@ export const inquiryEventTitle = (request: SinkInquiryRequest): string => {
     case SinkInquiryType.GET_PPS_STATUS: return 'INQUIRY - PPS status'
     case SinkInquiryType.GET_REVISION: return plug ? `INQUIRY - ${target}revision` : 'INQUIRY - Revision'
     case SinkInquiryType.GET_MANUFACTURER_INFO: return `INQUIRY - ${plug ? `${target}manufacturer identity` : request.target === 'PORT' ? 'Port manufacturer identity' : 'Battery manufacturer identity'}`
+    case SinkInquiryType.GET_BATTERY_CAP: return `INQUIRY - Battery ${request.batteryReference} capabilities`
+    case SinkInquiryType.GET_BATTERY_STATUS: return `INQUIRY - Battery ${request.batteryReference} status`
+    case SinkInquiryType.GET_COUNTRY_INFO: return `INQUIRY - Country information (${request.countryCode})`
     case SinkInquiryType.GET_COUNTRY_CODES: return 'INQUIRY - Country codes'
     case SinkInquiryType.DISCOVER_IDENTITY: return `INQUIRY - ${target}identity`
     case SinkInquiryType.DISCOVER_SVIDS: return `INQUIRY - ${target}SVIDs`
@@ -288,10 +291,11 @@ export const presentInquiryResponse = (request: SinkInquiryRequest, result: Extr
   }
 
   if (request.type === SinkInquiryType.GET_MANUFACTURER_INFO) {
+    const subject = request.target === 'BATTERY' ? `Battery ${request.batteryReference}` : 'Port'
     const info = parseManufacturerInfoDataBlock(raw)
     const nullTerminated = raw.at(-1) === 0
     const interoperabilityWarning = 'The Source omitted the required trailing null terminator. Dr. PD recovered the printable ASCII string using the declared Manufacturer_Info Data Size; raw bytes are preserved unchanged.'
-    return { title, summary: [`- **${plug ? `${cablePlugLabel(plug)} cable manufacturer identity` : 'Port manufacturer identity'}:**`, `  - **VID:** ${hex16(info.vid)}`, `  - **PID:** ${hex16(info.pid)}`, `  - **Manufacturer:** ${info.manufacturerString || '(empty)'}`, ...(!nullTerminated ? [`  - **Interoperability warning:** ${interoperabilityWarning}`] : []), ...(plug ? [`  - **Target:** ${cablePlugLabel(plug)}`] : [])].join('\n'), eventData: [{ title: `${plug ? `${cablePlugLabel(plug)} Cable ` : 'Port '}Manufacturer Identity`, entries: [...targetEntry, { key: 'Vendor ID (bytes 0–1)', value: `**${hex16(info.vid)}**; raw little-endian bytes ${rawHexValue(raw.subarray(0, 2))}.` }, { key: 'Product ID (bytes 2–3)', value: `**${hex16(info.pid)}**; raw little-endian bytes ${rawHexValue(raw.subarray(2, 4))}.` }, { key: 'Manufacturer String (bytes 4–end)', value: `**${info.manufacturerString || '(empty)'}**; ${nullTerminated ? 'null-terminated' : 'unterminated'} printable ASCII bytes ${rawHexValue(info.manufacturerStringBytes)}.` }, ...(!nullTerminated ? [{ key: 'Interoperability Warning', value: interoperabilityWarning }] : []), rawEntry] }] }
+    return { title, summary: [`- **${plug ? `${cablePlugLabel(plug)} cable manufacturer identity` : `${subject} manufacturer identity`}:**`, `  - **VID:** ${hex16(info.vid)}`, `  - **PID:** ${hex16(info.pid)}`, `  - **Manufacturer:** ${info.manufacturerString || '(empty)'}`, ...(!nullTerminated ? [`  - **Interoperability warning:** ${interoperabilityWarning}`] : []), ...(plug ? [`  - **Target:** ${cablePlugLabel(plug)}`] : [])].join('\n'), eventData: [{ title: `${plug ? `${cablePlugLabel(plug)} Cable ` : `${subject} `}Manufacturer Identity`, entries: [...targetEntry, { key: 'Vendor ID (bytes 0–1)', value: `**${hex16(info.vid)}**; raw little-endian bytes ${rawHexValue(raw.subarray(0, 2))}.` }, { key: 'Product ID (bytes 2–3)', value: `**${hex16(info.pid)}**; raw little-endian bytes ${rawHexValue(raw.subarray(2, 4))}.` }, { key: 'Manufacturer String (bytes 4–end)', value: `**${info.manufacturerString || '(empty)'}**; ${nullTerminated ? 'null-terminated' : 'unterminated'} printable ASCII bytes ${rawHexValue(info.manufacturerStringBytes)}.` }, ...(!nullTerminated ? [{ key: 'Interoperability Warning', value: interoperabilityWarning }] : []), rawEntry] }] }
   }
 
   if (request.type === SinkInquiryType.GET_COUNTRY_CODES) {

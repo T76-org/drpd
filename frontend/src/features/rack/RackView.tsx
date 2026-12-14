@@ -1702,7 +1702,7 @@ export const RackView = ({
     if (!activeDriver) throw new Error('No Dr. PD device is connected')
     await activeDriver.markLog(`${title}\n${summary}`, eventData)
   }, [activeDriver])
-  const runAuthorizedInquiry = useCallback((definition: InquiryDefinition) => {
+  const runAuthorizedInquiry = useCallback((definition: InquiryDefinition, discover = false) => {
     if (!activeDriver) return
     if (definition.id === 'authenticate-source') {
       setDeviceError(null)
@@ -1711,8 +1711,8 @@ export const RackView = ({
         .catch((error) => setDeviceError(error instanceof Error ? error.message : String(error)))
       return
     }
-    if (definition.workflow !== 'immediate' &&
-      definition.type === SinkInquiryType.GET_MANUFACTURER_INFO) {
+    if (!discover && (definition.workflow === 'parameterized' ||
+      definition.type === SinkInquiryType.GET_COUNTRY_INFO)) {
       setSourceInquiryDefinition(definition)
       return
     }
@@ -4147,6 +4147,7 @@ export const RackView = ({
           if (!open) setSourceInquiryDefinition(null)
         }}
         definition={sourceInquiryDefinition}
+        onDiscover={(definition) => runAuthorizedInquiry(definition, true)}
         client={activeDriver?.sink ?? null}
         onResponse={handleSourceInquiryResponse}
         logOnly={sourceInquiryDefinition != null &&

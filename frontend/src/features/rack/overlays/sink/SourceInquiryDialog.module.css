@@ -3,22 +3,13 @@
   color: var(--color-text-muted);
 }
 
-.manufacturerForm {
+.parameterForm {
   display: grid;
   gap: var(--space-10);
   min-width: 0;
 }
 
-.manufacturerTargetRow {
-  grid-template-columns: 88px minmax(0, 1fr);
-  align-items: baseline;
-}
-
-.manufacturerTargetRow > label {
-  padding-top: 0;
-}
-
-.manufacturerTargetSelect {
+.parameterControl {
   box-sizing: border-box;
   width: 100%;
   min-width: 0;

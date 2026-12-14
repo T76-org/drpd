@@ -2956,7 +2956,7 @@ describe('RackView', () => {
     expect(mockTransportState.sentCommands).not.toContain('SINK:INQ GET_COUNTRY_CODES')
   })
 
-  it('runs Get country information as a log-only survey without opening a dialog', async () => {
+  it('runs Get country information after choosing autodiscovery', async () => {
     const user = userEvent.setup()
     saveRackDocument(buildBoundHydratedRackDocument())
     mockUSB([createUSBDevice()])
@@ -2968,6 +2968,8 @@ describe('RackView', () => {
     await user.click(await screen.findByRole('menuitem', { name: 'Send inquiry to source' }))
     await user.click(await screen.findByRole('menuitem', { name: 'Get country information' }))
 
+    await user.selectOptions(await screen.findByRole('combobox', { name: 'Query' }), 'all')
+    await user.click(screen.getByRole('button', { name: 'Discover and query all' }))
     await waitFor(() => {
       expect(mockTransportState.sentCommands).toContain('SINK:INQ GET_COUNTRY_CODES')
     })
@@ -2991,7 +2993,35 @@ describe('RackView', () => {
     expect(mockTransportState.sentCommands).not.toContain('SINK:INQ GET_COUNTRY_CODES')
   })
 
-  it('runs Get battery capabilities as a log-only survey without opening a dialog', async () => {
+  it.each([
+    ['Get battery capabilities', 'Battery reference', '3', 'GET_BATTERY_CAP 3'],
+    ['Get battery status', 'Battery reference', '4', 'GET_BATTERY_STATUS 4'],
+    ['Get country information', 'Country code', 'ca', 'GET_COUNTRY_INFO CA'],
+    ['Discover modes', 'SVID', '42', 'DISCOVER_MODES 42'],
+    ['Get manufacturer info…', 'Battery reference', '2', 'GET_MANUFACTURER_INFO BATTERY 2'],
+  ])('sends %s directly without discovery', async (name, label, value, command) => {
+    const user = userEvent.setup()
+    saveRackDocument(buildBoundHydratedRackDocument())
+    mockUSB([createUSBDevice()])
+    render(<RackView />)
+    await expectHydratedDrpdPanels()
+
+    await user.click(await screen.findByRole('button', { name: 'Mode' }))
+    await user.click(await screen.findByRole('menuitem', { name: 'Sink behaviour' }))
+    await user.click(await screen.findByRole('menuitem', { name: 'Send inquiry to source' }))
+    await user.click(await screen.findByRole('menuitem', { name }))
+
+    if (name === 'Get manufacturer info…') {
+      await user.selectOptions(screen.getByRole('combobox', { name: 'Target' }), 'BATTERY')
+    }
+    const field = await screen.findByLabelText(label)
+    fireEvent.change(field, { target: { value } })
+    await user.click(screen.getByRole('button', { name: 'Send inquiry' }))
+    await waitFor(() => expect(mockTransportState.sentCommands.filter(item => item.startsWith('SINK:INQ ')))
+      .toEqual([`SINK:INQ ${command}`]))
+  })
+
+  it('runs Get battery capabilities after choosing autodiscovery', async () => {
     const user = userEvent.setup()
     saveRackDocument(buildBoundHydratedRackDocument())
     mockUSB([createUSBDevice()])
@@ -3003,6 +3033,8 @@ describe('RackView', () => {
     await user.click(await screen.findByRole('menuitem', { name: 'Send inquiry to source' }))
     await user.click(await screen.findByRole('menuitem', { name: 'Get battery capabilities' }))
 
+    await user.selectOptions(await screen.findByRole('combobox', { name: 'Query' }), 'all')
+    await user.click(screen.getByRole('button', { name: 'Discover and query all' }))
     await waitFor(() => {
       expect(mockTransportState.sentCommands).toContain('SINK:INQ GET_SOURCE_CAP_EXTENDED')
     })
@@ -3026,7 +3058,7 @@ describe('RackView', () => {
     expect(mockTransportState.sentCommands).not.toContain('SINK:INQ GET_SOURCE_CAP_EXTENDED')
   })
 
-  it('runs Get battery status as a log-only survey without opening a dialog', async () => {
+  it('runs Get battery status after choosing autodiscovery', async () => {
     const user = userEvent.setup()
     saveRackDocument(buildBoundHydratedRackDocument())
     mockUSB([createUSBDevice()])
@@ -3038,6 +3070,8 @@ describe('RackView', () => {
     await user.click(await screen.findByRole('menuitem', { name: 'Send inquiry to source' }))
     await user.click(await screen.findByRole('menuitem', { name: 'Get battery status' }))
 
+    await user.selectOptions(await screen.findByRole('combobox', { name: 'Query' }), 'all')
+    await user.click(screen.getByRole('button', { name: 'Discover and query all' }))
     await waitFor(() => {
       expect(mockTransportState.sentCommands).toContain('SINK:INQ GET_SOURCE_CAP_EXTENDED')
     })
@@ -3148,7 +3182,7 @@ describe('RackView', () => {
     expect(screen.queryByRole('dialog', { name: 'Discover SVIDs' })).not.toBeInTheDocument()
   })
 
-  it('runs Discover modes as a log-only survey without opening a result dialog', async () => {
+  it('runs Discover modes after choosing autodiscovery', async () => {
     const user = userEvent.setup()
     saveRackDocument(buildBoundHydratedRackDocument())
     mockUSB([createUSBDevice()])
@@ -3160,6 +3194,8 @@ describe('RackView', () => {
     await user.click(await screen.findByRole('menuitem', { name: 'Send inquiry to source' }))
     await user.click(await screen.findByRole('menuitem', { name: 'Discover modes' }))
 
+    await user.selectOptions(await screen.findByRole('combobox', { name: 'Query' }), 'all')
+    await user.click(screen.getByRole('button', { name: 'Discover and query all' }))
     await waitFor(() => {
       expect(mockTransportState.sentCommands).toContain('SINK:INQ DISCOVER_SVIDS')
     })
