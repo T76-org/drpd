@@ -285,17 +285,6 @@ namespace T76::DRPD {
         static constexpr int _triggerSCPIErrorInvalidParameter = _scpiErrorIllegalParameterValue; ///< SCPI error code used for invalid trigger parameters.
 
         /**
-         * @brief Format an analog floating-point value for SCPI responses.
-         *
-         * Values are truncated to two decimal places before formatting to keep
-         * response output stable across analog-related SCPI commands.
-         *
-         * @param value Analog value to format.
-         * @return std::string Two-decimal SCPI-ready string representation.
-         */
-        static std::string _formatAnalogValue(float value);
-
-        /**
          * @brief Return the WinUSB busy-response payload.
          *
          * @return const std::vector<uint8_t> & Static payload bytes for a busy response.
