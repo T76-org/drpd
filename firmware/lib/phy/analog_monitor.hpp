@@ -48,7 +48,7 @@
 #include <semphr.h>
 
 #include "../util/persistent_config.hpp"
-#include "../util/window_averager.hpp"
+#include "vbus_averager.hpp"
 
 
 /**
@@ -68,8 +68,8 @@ namespace T76::DRPD::PHY {
      * 
      */
     typedef struct {
-        Util::WindowAverager<float, (2 * (1 << PHY_ANALOG_MONITOR_DECIMATION_BITS))> vBusVoltageAverager;
-        Util::WindowAverager<float, (2 * (1 << PHY_ANALOG_MONITOR_DECIMATION_BITS))> vBusCurrentAverager;
+        VBusAverager<(2 * (1 << PHY_ANALOG_MONITOR_DECIMATION_BITS))> vBusVoltageAverager;
+        VBusAverager<(2 * (1 << PHY_ANALOG_MONITOR_DECIMATION_BITS))> vBusCurrentAverager;
 
         float dutCC1Voltage = 0.0f;
         float dutCC2Voltage = 0.0f;

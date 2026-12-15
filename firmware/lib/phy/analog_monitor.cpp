@@ -74,10 +74,7 @@ void AnalogMonitor::readVBusValues() {
     if (vbusVoltage < PHY_ANALOG_MONITOR_VBUS_ZERO_THRESHOLD_VOLTS) {
         vbusVoltage = 0.0f;
     }
-    int32_t truncatedVBusVoltageCentiV = static_cast<int32_t>(std::trunc(vbusVoltage * 100.0f));
-    float truncatedVBusVoltage = static_cast<float>(truncatedVBusVoltageCentiV) / 100.0f;
-
-    _readings.vBusVoltageAverager.addSample(truncatedVBusVoltage);
+    _readings.vBusVoltageAverager.addSample(vbusVoltage);
 
     // Read current, scale and accumulate in averager. Note that the current sense reading is relative to both a ground reference and a zero-current reference, so we need to subtract both before scaling.
     float currentZeroReference = _readVoltageFromCCLineChannel(ADCChannel::VRef1V65) - groundReference;
@@ -87,10 +84,7 @@ void AnalogMonitor::readVBusValues() {
     float rawScaledVBusCurrent = currentSense * PHY_ANALOG_MONITOR_VBUS_ISENSE_SCALE_FACTOR;
     _readings.rawVBusCurrent = rawScaledVBusCurrent;
     float vBusCurrent = _applyVBusCurrentCalibration(rawScaledVBusCurrent);
-    int32_t truncatedVBusCurrentCentiA = static_cast<int32_t>(std::trunc(vBusCurrent * 100.0f));
-    float truncatedVBusCurrent = static_cast<float>(truncatedVBusCurrentCentiA) / 100.0f;
-
-    _readings.vBusCurrentAverager.addSample(truncatedVBusCurrent);
+    _readings.vBusCurrentAverager.addSample(vBusCurrent);
 
     // Timestamp reflects when the VBUS voltage/current capture completed.
     _readings.captureTimestampUs = time_us_64();
@@ -101,6 +95,9 @@ void AnalogMonitor::readVBusValues() {
         _readings.lastAccumulationTimestampUs = integrationTimestampUs;
     } else if (integrationTimestampUs > _readings.lastAccumulationTimestampUs) {
         uint64_t deltaUs = integrationTimestampUs - _readings.lastAccumulationTimestampUs;
+        // Keep the existing centi-unit integration independent of display averaging.
+        const int32_t truncatedVBusCurrentCentiA = static_cast<int32_t>(vBusCurrent * 100.0f);
+        const int32_t truncatedVBusVoltageCentiV = static_cast<int32_t>(vbusVoltage * 100.0f);
         uint64_t absoluteCurrentCentiA = static_cast<uint64_t>(std::abs(truncatedVBusCurrentCentiA));
         uint64_t voltageCentiV = static_cast<uint64_t>(
             std::max(truncatedVBusVoltageCentiV, static_cast<int32_t>(0)));
@@ -223,7 +220,7 @@ void AnalogMonitor::vBusCurrentRawByCalibratedHalfAmp(size_t bucket, float rawCu
 }
 
 float AnalogMonitor::vBusVoltage() const {
-    return std::trunc(_readings.vBusVoltageAverager.average() * 100.0f) / 100.0f;
+    return _readings.vBusVoltageAverager.average();
 }
 
 float AnalogMonitor::protocolVBusVoltage() const {
@@ -235,7 +232,7 @@ uint64_t AnalogMonitor::protocolVBusCaptureTimestampUs() const {
 }
 
 float AnalogMonitor::vBusCurrent() const {
-    return std::trunc(_readings.vBusCurrentAverager.average() * 100.0f) / 100.0f;
+    return _readings.vBusCurrentAverager.average();
 }
 
 float AnalogMonitor::rawVBusCurrent() const {
