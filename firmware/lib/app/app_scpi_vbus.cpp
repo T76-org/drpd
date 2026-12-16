@@ -5,6 +5,7 @@
  */
 
 #include "app.hpp"
+#include "analog_format.hpp"
 
 #include <cmath>
 
@@ -121,7 +122,7 @@ void App::_queryVBusCalibration(const std::vector<T76::SCPI::ParameterValue> &) 
     std::string response;
 
     for (size_t index = 0; index < corrections.size(); ++index) {
-        response += _formatAnalogValue(corrections[index]);
+        response += formatAnalogValue(corrections[index]);
         if (index < corrections.size() - 1) {
             response += ",";
         }
@@ -191,7 +192,7 @@ void App::_queryVBusCurrentCalibration(const std::vector<T76::SCPI::ParameterVal
     std::string response;
 
     for (size_t index = 0; index < corrections.size(); ++index) {
-        response += _formatAnalogValue(corrections[index]);
+        response += formatAnalogValue(corrections[index]);
         if (index < corrections.size() - 1) {
             response += ",";
         }
