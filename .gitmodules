@@ -3,4 +3,4 @@
 	url = https://github.com/raspberrypi/FreeRTOS-Kernel.git
 [submodule "firmware/instrument-core"]
 	path = firmware/instrument-core
-	url = https://github.com/T76-org/instrument-core.git
+	url = https://github.com/ucdevices/instrument-core.git
