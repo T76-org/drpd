@@ -17,6 +17,7 @@ SinkCapabilitiesExtended SinkCapabilitiesExtended::minimalSPR(
     Fields fields;
     fields.vid = vid;
     fields.pid = pid;
+    fields.sinkModes = 1u << 5;  // Sink Modes bit 5 indicates AVS support.
     fields.sprSinkMinimumPDP = sprPDPW;
     fields.sprSinkOperationalPDP = sprPDPW;
     fields.sprSinkMaximumPDP = sprPDPW;
